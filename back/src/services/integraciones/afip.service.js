@@ -66,6 +66,8 @@ export const generarFacturaPedido = async (negocioId, pedido, cliente, pago) => 
         'Concepto': 2, // 2 = Servicios
         'DocTipo': 99, // 99 = Consumidor Final
         'DocNro': 0,
+        // parche: 5 = Consumidor Final (DocTipo 99, sin identificar)
+        'CondicionIVAReceptorId': 5,
         'CbteDesde': nroComprobante,
         'CbteHasta': nroComprobante,
         'CbteFch': parseInt(date),
