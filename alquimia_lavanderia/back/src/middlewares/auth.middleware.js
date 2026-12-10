@@ -13,8 +13,15 @@ const extractBearerToken = (authorizationHeader) => {
     return token;
 };
 
+const isNonEmptyValue = (value) => {
+    if (typeof value === "number") {
+        return Number.isFinite(value);
+    }
+    return typeof value === "string" && value.trim() !== "";
+};
+
 /**
- * Verifica el JWT del encabezado Authorization y prepara la identidad autenticada en req.user.
+ * Verifica el JWT del encabezado Authorization y exige todos los claims esperados en req.user.
  * En Sprint 1 incorporará además la verificación de Sesion vigente y resolución de Empleado en BD.
  */
 export const verificarToken = (req, _res, next) => {
@@ -25,17 +32,26 @@ export const verificarToken = (req, _res, next) => {
 
     try {
         const decoded = jwt.verify(token, getJwtSecret());
-        if (!decoded || typeof decoded !== "object" || !decoded.id || !decoded.rol) {
-            return next(new AppError("Token con estructura inválida.", 401, "INVALID_TOKEN"));
+        const hasRequiredClaims =
+            decoded &&
+            typeof decoded === "object" &&
+            isNonEmptyValue(decoded.id) &&
+            isNonEmptyValue(decoded.nombre) &&
+            isNonEmptyValue(decoded.rol) &&
+            isNonEmptyValue(decoded.sesionId) &&
+            isNonEmptyValue(decoded.empleadoId);
+
+        if (!hasRequiredClaims) {
+            return next(new AppError("Token con estructura inválida: faltan claims obligatorios.", 401, "INVALID_TOKEN"));
         }
 
         // Nunca se acepta empleadoId desde req.body; la identidad operativa vive en req.user.
         req.user = {
             id: decoded.id,
-            nombre: decoded.nombre || null,
+            nombre: decoded.nombre,
             rol: decoded.rol,
-            sesionId: decoded.sesionId || null,
-            empleadoId: decoded.empleadoId || null
+            sesionId: decoded.sesionId,
+            empleadoId: decoded.empleadoId
         };
 
         return next();

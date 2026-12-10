@@ -7,8 +7,10 @@ const shouldUsePostgresSsl = (databaseUrl) => {
     if (process.env.NODE_ENV === "production") {
         return true;
     }
-    const lowerUrl = databaseUrl.toLowerCase();
-    return lowerUrl.includes("sslmode=require") || !lowerUrl.includes("localhost");
+    if (process.env.DB_SSL === "true") {
+        return true;
+    }
+    return databaseUrl.toLowerCase().includes("sslmode=require");
 };
 
 const createSequelizeInstance = () => {

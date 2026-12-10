@@ -1,71 +1,91 @@
 import { AppError } from "../utils/appError.js";
 
-const REQUIRED_RUNTIME_VARS = ["DATABASE_URL", "JWT_SECRET"];
+const VALID_NODE_ENVS = new Set(["development", "test", "production"]);
+const REQUIRED_COMMON_VARS = ["NODE_ENV", "PORT", "JWT_SECRET", "JWT_EXPIRES_IN", "FRONTEND_URL"];
 
-const readTrimmedEnv = (name) => {
-    const value = process.env[name];
-    return typeof value === "string" ? value.trim() : "";
+const readRequiredEnv = (name) => {
+    const raw = process.env[name];
+    if (typeof raw !== "string" || raw.trim() === "") {
+        throw new AppError(
+            `Error crítico de configuración: la variable de entorno ${name} no está definida.`,
+            500,
+            "CRITICAL_ENV_MISSING"
+        );
+    }
+    return raw.trim();
+};
+
+const parsePort = (rawPort) => {
+    if (!/^\d+$/.test(rawPort)) {
+        throw new Error(`Configuración inválida: PORT debe ser un entero positivo (recibido: "${rawPort}").`);
+    }
+    const port = Number(rawPort);
+    if (port < 1 || port > 65535) {
+        throw new Error(`Configuración inválida: PORT fuera de rango 1-65535 (recibido: ${port}).`);
+    }
+    return port;
 };
 
 /**
  * Valida en modo Fail-Fast las variables de entorno obligatorias al arrancar.
  */
 export const validarVariablesEntorno = () => {
-    if (process.env.NODE_ENV === "test") {
-        return;
+    const nodeEnv = readRequiredEnv("NODE_ENV");
+    if (!VALID_NODE_ENVS.has(nodeEnv)) {
+        throw new Error(
+            `Configuración inválida: NODE_ENV debe ser development, test o production (recibido: "${nodeEnv}").`
+        );
     }
 
     const requeridas =
-        process.env.NODE_ENV === "production"
-            ? [...REQUIRED_RUNTIME_VARS, "FRONTEND_URL"]
-            : REQUIRED_RUNTIME_VARS;
+        nodeEnv === "test"
+            ? REQUIRED_COMMON_VARS
+            : [...REQUIRED_COMMON_VARS, "DATABASE_URL"];
 
-    const faltantes = requeridas.filter((name) => readTrimmedEnv(name) === "");
+    const faltantes = requeridas.filter((name) => {
+        const val = process.env[name];
+        return typeof val !== "string" || val.trim() === "";
+    });
+
     if (faltantes.length > 0) {
         throw new Error(
             `Configuración incompleta: faltan variables de entorno obligatorias (${faltantes.join(", ")}).`
         );
     }
+
+    parsePort(readRequiredEnv("PORT"));
 };
 
 /**
- * Retorna el secreto JWT validando que exista y no esté vacío.
+ * Retorna el secreto JWT validado.
  * @returns {string}
  */
-export const getJwtSecret = () => {
-    const secret = readTrimmedEnv("JWT_SECRET");
-    if (!secret) {
-        throw new AppError(
-            "Error crítico de configuración: JWT_SECRET no está definido.",
-            500,
-            "CRITICAL_ENV_MISSING"
-        );
-    }
-    return secret;
-};
+export const getJwtSecret = () => readRequiredEnv("JWT_SECRET");
 
 /**
- * Retorna la cadena de conexión a PostgreSQL validada en modo no-test.
+ * Retorna la duración configurada para JWT.
  * @returns {string}
  */
-export const getDatabaseUrl = () => {
-    const url = readTrimmedEnv("DATABASE_URL");
-    if (!url) {
-        throw new AppError(
-            "Error crítico de configuración: DATABASE_URL no está definido.",
-            500,
-            "CRITICAL_ENV_MISSING"
-        );
-    }
-    return url;
-};
+export const getJwtExpiresIn = () => readRequiredEnv("JWT_EXPIRES_IN");
 
 /**
- * Retorna la configuración normalizada de ejecución del backend.
+ * Retorna la URL de frontend autorizada para CORS.
+ * @returns {string}
+ */
+export const getFrontendUrl = () => readRequiredEnv("FRONTEND_URL");
+
+/**
+ * Retorna la cadena de conexión a PostgreSQL validada.
+ * @returns {string}
+ */
+export const getDatabaseUrl = () => readRequiredEnv("DATABASE_URL");
+
+/**
+ * Retorna la configuración normalizada de ejecución del backend sin fallbacks silenciosos.
  */
 export const getEnvConfig = () => ({
-    nodeEnv: readTrimmedEnv("NODE_ENV") || "development",
-    port: Number(readTrimmedEnv("PORT")) || 5000,
-    jwtExpiresIn: readTrimmedEnv("JWT_EXPIRES_IN") || "12h",
-    frontendUrl: readTrimmedEnv("FRONTEND_URL") || "http://localhost:3000"
+    nodeEnv: readRequiredEnv("NODE_ENV"),
+    port: parsePort(readRequiredEnv("PORT")),
+    jwtExpiresIn: getJwtExpiresIn(),
+    frontendUrl: getFrontendUrl()
 });

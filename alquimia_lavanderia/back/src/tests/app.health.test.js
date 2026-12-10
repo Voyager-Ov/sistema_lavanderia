@@ -3,14 +3,15 @@ import jwt from "jsonwebtoken";
 import { jest } from "@jest/globals";
 import app from "../app.js";
 import { closeDatabaseConnection, getSequelize, testDatabaseConnection } from "../config/database.js";
-import { getJwtSecret, validarVariablesEntorno } from "../config/env.config.js";
+import { getEnvConfig, getJwtSecret, validarVariablesEntorno } from "../config/env.config.js";
 import { MODULOS_FASE_1 } from "../constants/domain.constant.js";
 import { ROLES } from "../constants/roles.constant.js";
 import { verificarToken } from "../middlewares/auth.middleware.js";
 import { autorizarRoles } from "../middlewares/role.middleware.js";
 import { initModels } from "../models/index.js";
+import { AppError } from "../utils/appError.js";
 
-describe("Etapa 0 — Fundación Backend Alquimia Lavandería", () => {
+describe("Etapa 0 — Fundación Backend Alquimia Lavandería (Fail-Fast)", () => {
     afterAll(async () => {
         await closeDatabaseConnection();
     });
@@ -47,6 +48,16 @@ describe("Etapa 0 — Fundación Backend Alquimia Lavandería", () => {
         expect(res.body.error).toBe("BAD_JSON");
     });
 
+    test("CORS rechaza con 403 orígenes no declarados en FRONTEND_URL", async () => {
+        const res = await request(app)
+            .get("/api/health")
+            .set("Origin", "https://origen-no-autorizado.example");
+
+        expect(res.status).toBe(403);
+        expect(res.body.success).toBe(false);
+        expect(res.body.error).toBe("CORS_FORBIDDEN");
+    });
+
     test.each(MODULOS_FASE_1)("Módulo montado /api/%s responde 501 NOT_IMPLEMENTED en Etapa 0", async (modulo) => {
         const res = await request(app).get(`/api/${modulo}`);
 
@@ -63,10 +74,15 @@ describe("Etapa 0 — Fundación Backend Alquimia Lavandería", () => {
         expect(getSequelize().getDialect()).toBe("sqlite");
     });
 
-    test("Fail-Fast de env.config falla si faltan variables en entorno distinto de test", () => {
-        const prevEnv = process.env.NODE_ENV;
-        const prevDb = process.env.DATABASE_URL;
-        const prevSecret = process.env.JWT_SECRET;
+    test("Fail-Fast de env.config falla ante variables faltantes o PORT inválido", () => {
+        const snapshot = {
+            NODE_ENV: process.env.NODE_ENV,
+            PORT: process.env.PORT,
+            DATABASE_URL: process.env.DATABASE_URL,
+            JWT_SECRET: process.env.JWT_SECRET,
+            JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN,
+            FRONTEND_URL: process.env.FRONTEND_URL
+        };
 
         try {
             process.env.NODE_ENV = "production";
@@ -75,20 +91,44 @@ describe("Etapa 0 — Fundación Backend Alquimia Lavandería", () => {
 
             expect(() => validarVariablesEntorno()).toThrow(/Configuración incompleta/);
             expect(() => getJwtSecret()).toThrow(/JWT_SECRET/);
+
+            process.env.DATABASE_URL = "postgresql://localhost:5432/test";
+            process.env.JWT_SECRET = "secret_valido";
+            process.env.PORT = "abc";
+            expect(() => validarVariablesEntorno()).toThrow(/PORT/);
+            expect(() => getEnvConfig()).toThrow(/PORT/);
         } finally {
-            process.env.NODE_ENV = prevEnv;
-            if (prevDb !== undefined) process.env.DATABASE_URL = prevDb;
-            if (prevSecret !== undefined) process.env.JWT_SECRET = prevSecret;
+            for (const [key, val] of Object.entries(snapshot)) {
+                if (val === undefined) {
+                    delete process.env[key];
+                } else {
+                    process.env[key] = val;
+                }
+            }
         }
     });
 
-    test("Middlewares auth y role validan JWT y RBAC sin aceptar suplantación", () => {
+    test("AppError exige message, statusCode y code explícitos sin defaults silenciosos", () => {
+        expect(() => new AppError("Solo mensaje")).toThrow(TypeError);
+        expect(() => new AppError("Sin code", 400)).toThrow(TypeError);
+    });
+
+    test("verificarToken rechaza tokens con claims faltantes sin rellenar nulls ni undefined", () => {
+        const incompleteToken = jwt.sign({ id: 10, rol: ROLES.ADMIN }, getJwtSecret());
+        const nextIncomplete = jest.fn();
+
+        verificarToken({ headers: { authorization: `Bearer ${incompleteToken}` } }, {}, nextIncomplete);
+        expect(nextIncomplete.mock.calls[0][0].statusCode).toBe(401);
+        expect(nextIncomplete.mock.calls[0][0].code).toBe("INVALID_TOKEN");
+    });
+
+    test("Middlewares auth y role validan JWT completo y RBAC estricto", () => {
         const nextMissing = jest.fn();
         verificarToken({ headers: {} }, {}, nextMissing);
         expect(nextMissing.mock.calls[0][0].statusCode).toBe(401);
 
         const token = jwt.sign(
-            { id: 10, nombre: "Lorena", rol: ROLES.ADMIN, empleadoId: 1 },
+            { id: 10, nombre: "Lorena", rol: ROLES.ADMIN, sesionId: 55, empleadoId: 1 },
             getJwtSecret()
         );
         const reqValid = { headers: { authorization: `Bearer ${token}` }, body: { empleadoId: 999 } };
@@ -96,7 +136,13 @@ describe("Etapa 0 — Fundación Backend Alquimia Lavandería", () => {
 
         verificarToken(reqValid, {}, nextValid);
         expect(nextValid).toHaveBeenCalledWith();
-        expect(reqValid.user).toMatchObject({ id: 10, rol: ROLES.ADMIN, empleadoId: 1 });
+        expect(reqValid.user).toEqual({
+            id: 10,
+            nombre: "Lorena",
+            rol: ROLES.ADMIN,
+            sesionId: 55,
+            empleadoId: 1
+        });
 
         const roleGuardAdmin = autorizarRoles(ROLES.ADMIN);
         const nextRoleOk = jest.fn();

@@ -4,11 +4,21 @@
 export class AppError extends Error {
     /**
      * @param {string} message - Mensaje legible para el cliente o log.
-     * @param {number} [statusCode=500] - Código HTTP asociado.
-     * @param {string} [code="INTERNAL_SERVER_ERROR"] - Código estable de error de aplicación.
+     * @param {number} statusCode - Código HTTP asociado.
+     * @param {string} code - Código estable de error de aplicación.
      * @param {unknown} [detalles=null] - Información adicional opcional (ej. errores de validación).
      */
-    constructor(message, statusCode = 500, code = "INTERNAL_SERVER_ERROR", detalles = null) {
+    constructor(message, statusCode, code, detalles = null) {
+        if (typeof message !== "string" || message.trim() === "") {
+            throw new TypeError("AppError requiere un message no vacío.");
+        }
+        if (!Number.isInteger(statusCode) || statusCode < 400 || statusCode > 599) {
+            throw new TypeError(`AppError requiere un statusCode HTTP válido (recibido: ${statusCode}).`);
+        }
+        if (typeof code !== "string" || code.trim() === "") {
+            throw new TypeError("AppError requiere un code no vacío.");
+        }
+
         super(message);
         this.statusCode = statusCode;
         this.code = code;

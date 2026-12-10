@@ -1,21 +1,22 @@
 import cors from "cors";
+import { getFrontendUrl } from "../config/env.config.js";
 import { AppError } from "../utils/appError.js";
 
 const buildAllowedOrigins = () => {
-    const configuredOrigins = (process.env.FRONTEND_URL || "")
+    const origins = getFrontendUrl()
         .split(",")
         .map((origin) => origin.trim())
         .filter(Boolean);
 
-    if (process.env.NODE_ENV !== "production") {
-        configuredOrigins.push("http://localhost:3000", "http://127.0.0.1:3000");
+    if (origins.length === 0) {
+        throw new AppError("FRONTEND_URL debe contener al menos un origen válido.", 500, "CRITICAL_ENV_MISSING");
     }
 
-    return new Set(configuredOrigins);
+    return new Set(origins);
 };
 
 /**
- * Middleware CORS estricto para entorno single-tenant de Alquimia Lavandería.
+ * Middleware CORS estricto: solo admite los orígenes explícitos de FRONTEND_URL.
  */
 export const corsMiddleware = cors({
     origin: (origin, callback) => {
@@ -23,12 +24,15 @@ export const corsMiddleware = cors({
             return callback(null, true);
         }
 
-        const allowedOrigins = buildAllowedOrigins();
-        if (allowedOrigins.has(origin) || process.env.NODE_ENV !== "production") {
-            return callback(null, true);
+        try {
+            const allowedOrigins = buildAllowedOrigins();
+            if (allowedOrigins.has(origin)) {
+                return callback(null, true);
+            }
+            return callback(new AppError("Origen no permitido por política CORS.", 403, "CORS_FORBIDDEN"));
+        } catch (error) {
+            return callback(error);
         }
-
-        return callback(new AppError("Origen no permitido por política CORS.", 403, "CORS_FORBIDDEN"));
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
