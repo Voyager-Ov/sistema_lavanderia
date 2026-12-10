@@ -135,3 +135,16 @@ dist
 .yarn/install-state.gz
 .pnp.*
 .vercel
+
+# Local legacy archive (preserved in archive/legacy-saas branch & archive-v1-saas tag)
+legacy/
+
+# Local IDE MCP config (contains local API keys)
+.vscode/mcp.json
+
+# Databases & environment files
+*.sqlite
+*.sqlite3
+.env.*
+!.env.example
+
